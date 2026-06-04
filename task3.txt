@@ -1,0 +1,288 @@
+-- 1. Write a query that will return
+-- for each year the most popular in rental
+-- film among films released in one year.
+select
+    f.release_year,
+    f.title as most_popular_film,
+    count(r.rental_id) as rental_count
+from
+    film f
+join
+    inventory i on f.film_id = i.film_id
+join
+    rental r on i.inventory_id = r.inventory_id
+group by
+    f.release_year, f.film_id, f.title
+having
+    count(r.rental_id) = (
+        select
+            max(rental_count)
+        from (
+            select
+                f_inner.release_year,
+                count(r_inner.rental_id) as rental_count
+            from
+                film f_inner
+            join
+                inventory i_inner on f_inner.film_id = i_inner.film_id
+            join
+                rental r_inner on i_inner.inventory_id = r_inner.inventory_id
+            where
+                f_inner.release_year = f.release_year
+            group by
+                f_inner.film_id, f_inner.release_year
+        ) as subquery
+        where
+            subquery.release_year = f.release_year
+    )
+order by
+    f.release_year;
+
+
+-- 2. Write a query that will return the Top-5 actors
+-- who have appeared in Comedies more than anyone else.
+select 
+    a.actor_id,
+    a.first_name,
+    a.last_name,
+    count(f.film_id) as comedy_count
+from 
+    actor a
+join 
+    film_actor fa on a.actor_id = fa.actor_id
+join 
+    film f on fa.film_id = f.film_id
+join 
+    film_category fc on f.film_id = fc.film_id
+join 
+    category c on fc.category_id = c.category_id
+where 
+    c.name = 'Comedy'
+group by 
+    a.actor_id, a.first_name, a.last_name
+order by 
+    comedy_count desc
+limit 5;
+
+
+-- 3. Write a query that will return the names of actors
+-- who have not starred in “Action” films.
+select 
+    a.first_name,
+    a.last_name
+from 
+    actor a
+where 
+    a.actor_id not in (
+        select 
+            fa.actor_id
+        from 
+            film_actor fa
+        join
+            film_category fc 
+            on fa.film_id = fc.film_id
+        join 
+            category c 
+            on fc.category_id = c.category_id
+        where 
+            c.name = 'Action'
+    );
+
+
+-- 4. Write a query that will return the three
+-- most popular in rental films by each genre.
+
+select 
+    genre,
+    film_title,
+    rental_count
+from (
+    select 
+        g.name as genre,
+        f.title as film_title,
+        count(r.rental_id) as rental_count,
+        row_number() over (partition by g.name order by count(r.rental_id) desc) as rank
+    from 
+        category g
+    join 
+        film_category fc on g.category_id = fc.category_id
+    join 
+        film f on fc.film_id = f.film_id
+    join 
+        inventory i on f.film_id = i.film_id
+    join 
+        rental r on i.inventory_id = r.inventory_id
+    group by 
+        g.name, f.title
+) ranked
+where 
+    rank <= 3
+order by 
+    genre, rental_count desc;
+
+
+--- 5. Calculate the number of films released
+--- each year and cumulative total by the number of films.
+select 
+    release_year,
+    count(*) as films_released,
+    sum(count(*)) over (order by release_year) as cumulative_total
+from 
+    film
+group by 
+    release_year
+order by 
+    release_year;
+
+
+--- 6. Calculate a monthly statistics based on “rental_date” field
+--- from “Rental” table that for each month will show the percentage
+--- of “Animation” films from the total number of rentals.
+select
+    date_trunc('month', r.rental_date) as rental_month,
+    round(
+        100.0 * sum(case when c.name = 'Animation' then 1 else 0 end) / count(*),
+        2
+    ) as animation_percentage
+from
+    rental r
+join
+    inventory i on r.inventory_id = i.inventory_id
+join
+    film f on i.film_id = f.film_id
+join
+    film_category fc on f.film_id = fc.film_id
+join
+    category c on fc.category_id = c.category_id
+group by
+    rental_month
+order by
+    rental_month;
+
+
+-- 7. Write a query that will return the names of actors who have
+-- starred in “Action” films more than in “Drama” film.
+with actor_film_counts as (
+    select
+        a.first_name,
+        a.last_name,
+        sum(case when c.name = 'Action' then 1 else 0 end) as action_count,
+        sum(case when c.name = 'Drama' then 1 else 0 end) as drama_count
+    from
+        actor a
+    join film_actor fa on a.actor_id = fa.actor_id
+    join film f on fa.film_id = f.film_id
+    join film_category fc on f.film_id = fc.film_id
+    join category c on fc.category_id = c.category_id
+    group by
+        a.first_name,
+        a.last_name
+)
+select
+    first_name,
+    last_name
+from
+    actor_film_counts
+where
+    action_count > drama_count
+order by
+    first_name,
+    last_name;
+
+
+-- 8. Write a query that will return the top-5 customers
+-- who spent the most money watching Comedies.
+select 
+    c.first_name,
+    c.last_name,
+    sum(p.amount) as total_spent
+from 
+    customer c
+join rental r on c.customer_id = r.customer_id
+join inventory i on r.inventory_id = i.inventory_id
+join film f on i.film_id = f.film_id
+join film_category fc on f.film_id = fc.film_id
+join category cat on fc.category_id = cat.category_id
+join payment p on r.rental_id = p.rental_id
+where 
+    cat.name = 'Comedy'
+group by 
+    c.customer_id,
+    c.first_name,
+    c.last_name
+order by 
+    total_spent desc
+limit 5;
+
+
+-- 9. In the “Address” table, in the “address” field,
+-- the last word indicates the "type" of a street: Street,
+-- Lane, Way, etc. Write a query that will return all "types"
+-- of streets and the number of addresses related to this "type".
+select 
+    street_type,
+    count(*) as address_count
+from (
+    select 
+        regexp_replace(address, '^.*\s(\S+)$', '\1') as street_type
+    from 
+        address
+) as extracted_types
+group by 
+    street_type
+order by 
+    address_count desc;
+
+
+-- 10. Write a query that will return a list of movie ratings,
+-- indicate for each rating the total number of films with this rating,
+-- the top-3 categories by the number of films in this category
+-- and the number of film in this category with this rating.
+with film_ratings as (
+    select 
+        f.rating,
+        count(*) as total
+    from 
+        film f
+    group by 
+        f.rating
+),
+category_counts as (
+    select 
+        f.rating,
+        c.name as category,
+        count(*) as category_count
+    from 
+        film f
+    join 
+        film_category fc on f.film_id = fc.film_id
+    join 
+        category c on fc.category_id = c.category_id
+    group by 
+        f.rating, c.name
+),
+ranked_categories as (
+    select 
+        rating,
+        category,
+        category_count,
+        row_number() over (partition by rating order by category_count desc) as rank
+    from 
+        category_counts
+)
+select 
+    fr.rating,
+    fr.total,
+    concat(rc1.category, ': ', rc1.category_count) as category1,
+    concat(rc2.category, ': ', rc2.category_count) as category2,
+    concat(rc3.category, ': ', rc3.category_count) as category3
+from 
+    film_ratings fr
+left join 
+    ranked_categories rc1 on fr.rating = rc1.rating and rc1.rank = 1
+left join 
+    ranked_categories rc2 on fr.rating = rc2.rating and rc2.rank = 2
+left join 
+    ranked_categories rc3 on fr.rating = rc3.rating and rc3.rank = 3
+order by 
+    fr.total desc;

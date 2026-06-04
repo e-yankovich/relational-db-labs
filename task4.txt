@@ -1,0 +1,181 @@
+drop table if exists tic_tac_toe;
+
+create table if not exists tic_tac_toe (
+    x integer,
+    y integer,
+    value char(1),
+    primary key (x, y)
+);
+
+drop function if exists NewGame();
+create or replace function NewGame() 
+returns table (col1 text, col2 text, col3 text, game_status text) as $$
+declare
+    status text;
+begin
+    delete from tic_tac_toe;
+    insert into tic_tac_toe (x, y, value)
+    select i, j, null from generate_series(1, 3) i, generate_series(1, 3) j;
+
+    select CheckWinner() into status;
+    if status is null then
+        status := 'Ongoing';
+    end if;
+
+    return query
+    select 
+        coalesce(max(case when y = 1 then value::text end), '-') as col1,
+        coalesce(max(case when y = 2 then value::text end), '-') as col2,
+        coalesce(max(case when y = 3 then value::text end), '-') as col3,
+        status as game_status
+    from tic_tac_toe
+    group by x
+    order by x;
+end;
+$$ language plpgsql;
+
+drop function if exists NextMove();
+create or replace function NextMove(p_x integer, p_y integer, p_val char default null) 
+returns table (col1 text, col2 text, col3 text, game_status text) as $$
+declare
+    next_val char;
+    x_count int;
+    o_count int;
+    winner text;
+    game_result text;
+begin
+    if not exists (select 1 from tic_tac_toe where x = p_x and y = p_y) then
+        raise exception 'Invalid move: Out of bounds';
+    end if;
+
+    if (select value from tic_tac_toe where x = p_x and y = p_y) is not null then
+        raise exception 'Invalid move: Cell already occupied';
+    end if;
+
+    if p_val is null then
+        select count(*) filter (where value = 'X') into x_count from tic_tac_toe;
+        select count(*) filter (where value = 'O') into o_count from tic_tac_toe;
+        next_val := case when x_count <= o_count then 'X' else 'O' end;
+    else
+        next_val := p_val;
+    end if;
+
+    update tic_tac_toe set value = next_val where x = p_x and y = p_y;
+
+    select CheckWinner() into winner;
+
+    if winner is not null then
+        game_result := winner;
+    elsif not exists (select 1 from tic_tac_toe where value is null) then
+        game_result := 'Draw';
+    else
+        game_result := 'Ongoing';
+    end if;
+
+    return query 
+    select 
+        cast(board_rows.col1 as text), 
+        cast(board_rows.col2 as text), 
+        cast(board_rows.col3 as text), 
+        game_result
+    from (
+        select 
+            x, 
+            max(case when y = 1 then coalesce(value, '-') end) as col1,
+            max(case when y = 2 then coalesce(value, '-') end) as col2,
+            max(case when y = 3 then coalesce(value, '-') end) as col3
+        from tic_tac_toe
+        group by x
+        order by x
+    ) as board_rows;
+
+end;
+$$ language plpgsql;
+
+drop function if exists CheckWinner();
+create or replace function CheckWinner() returns text as $$
+declare
+    winner char(1);
+begin
+    for winner in 
+        select value from tic_tac_toe 
+        where value is not null 
+        group by x, value 
+        having count(*) = 3
+    loop
+        return winner || ' wins!';
+    end loop;
+
+    for winner in 
+        select value from tic_tac_toe 
+        where value is not null 
+        group by y, value 
+        having count(*) = 3
+    loop
+        return winner || ' wins!';
+    end loop;
+
+    select value into winner from tic_tac_toe 
+    where (x = 1 and y = 1) or (x = 2 and y = 2) or (x = 3 and y = 3)
+    group by value having count(*) = 3;
+    
+    if winner is not null then
+        return winner || ' wins!';
+    end if;
+
+    select value into winner from tic_tac_toe 
+    where (x = 1 and y = 3) or (x = 2 and y = 2) or (x = 3 and y = 1)
+    group by value having count(*) = 3;
+
+    if winner is not null then
+        return winner || ' wins!';
+    end if;
+
+    if not exists (select 1 from tic_tac_toe where value is null) then
+        return 'Draw!';
+    end if;
+
+    return null;
+end;
+$$ language plpgsql;
+
+-- Diagonal, X wins
+select * from NewGame();
+select * from NextMove(1, 1, 'X');
+select * from NextMove(2, 1);
+select * from NextMove(2, 2, 'X');
+select * from NextMove(2, 3);
+select * from NextMove(3, 3);
+
+-- 2nd row, O wins
+select * from NewGame();
+select * from NextMove(1, 1, 'X');
+select * from NextMove(2, 1);
+select * from NextMove(1, 3, 'X');
+select * from NextMove(2, 3);
+select * from NextMove(3, 1);
+select * from NextMove(2, 2);
+
+-- Till the end, X wins
+select * from NewGame();
+select * from NextMove(1, 1, 'X');
+select * from NextMove(2, 2);
+select * from NextMove(1, 2, 'X');
+select * from NextMove(3, 3, 'O');
+select * from NextMove(1, 3);
+select * from NextMove(2, 1);
+select * from NextMove(3, 1, 'X');
+select * from NextMove(2, 3);
+select * from NextMove(3, 2, 'X');
+
+-- A draw
+select * from NewGame();
+select * from NextMove(1, 2, 'X');
+select * from NextMove(1, 1);
+select * from NextMove(2, 1, 'X');
+select * from NextMove(1, 3);
+select * from NextMove(2, 2, 'X');
+select * from NextMove(2, 3);
+select * from NextMove(3, 3, 'X');
+select * from NextMove(3, 2);
+select * from NextMove(3, 1, 'X');
